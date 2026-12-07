@@ -121,7 +121,7 @@ dialog::backdrop{background:#0009}
 <main id="main"><p class="mute">불러오는 중…</p></main>
 
 <dialog id="dlg"><form class="dlg" id="setForm" method="dialog">
- <h2 style="margin:0">설정</h2>
+ <h2 style="margin:0">설정 <span class="small mute" id="ver"></span></h2>
  <label>YouTube Data API 키
   <input id="keyIn" type="password" autocomplete="off" placeholder="AIza…">
  </label>
@@ -145,7 +145,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const store={get(k,d){try{const v=localStorage.getItem('cr_'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('cr_'+k,JSON.stringify(v))}catch{}}};
 const S={days:store.get('days',30),key:store.get('key',''),chans:store.get('chans',[]),demo:store.get('demo',true),tab:store.get('tab','all'),sub:store.get('sub','live'),vf:'all',sort:'new'};
 const data={};// id -> {info, vids, at}
-let busy=false;
+let busy=false,pend=null;const VER='2026-12-07b';
 
 /* ---------- 포맷 ---------- */
 const fmt=n=>{n=+n||0;if(n>=1e8)return(n/1e8).toFixed(n>=1e9?0:1).replace(/\.0$/,'')+'억';if(n>=1e4)return(n/1e4).toFixed(n>=1e5?0:1).replace(/\.0$/,'')+'만';return n.toLocaleString('ko-KR')};
@@ -205,7 +205,7 @@ async function fetchShortIds(info,until,maxPages){
   const it=p.items||[];it.forEach(i=>ids.add(i.contentDetails.videoId));
   if(!it.length||(Date.parse(it.at(-1).contentDetails.videoPublishedAt||'')||0)<until)break;
  }while(tok&&pg<maxPages);return ids}
- catch(e){return /not ?found/i.test(e.message)?ids:null}
+ catch(e){return /not ?found|cannot be found/i.test(e.message)?ids:null}
 }
 function norm(x){const L=x.liveStreamingDetails||null,sn=x.snippet,st=x.statistics||{};
   return{id:x.id,title:sn.title,thumb:(sn.thumbnails.medium||sn.thumbnails.default||{}).url,pub:Date.parse(sn.publishedAt),
@@ -236,7 +236,7 @@ function demoSet(){
 const MAXP=20;// 채널당 최대 1,000개
 function saveVids(){const o={};for(const id in data)if(data[id].vids&&data[id].info?.uploads)o[id]={days:S.days,at:data[id].full,vids:data[id].vids};try{localStorage.setItem('cr_vids2',JSON.stringify(o))}catch{try{localStorage.removeItem('cr_vids2')}catch{}}}
 async function loadAll(mode){
- if(busy)return;busy=true;$('#refresh').textContent='…';
+ if(busy){if(pend!=='full')pend=mode;return}busy=true;$('#refresh').textContent='…';if(!Object.keys(data).length&&!S.demo&&S.key)$('#main').innerHTML='<p class="mute">채널 영상을 불러오는 중… (기간이 길면 몇 초 걸려요)</p>';
  try{
   if(S.demo||!S.key){for(const k in data)delete data[k];if(S.demo)demoSet().forEach(d=>data[d.info.id]=d);return}
   const cache=store.get('cache',{}),vc=store.get('vids2',{}),now=Date.now();
@@ -252,7 +252,7 @@ async function loadAll(mode){
    }catch(e){data[c.id||c.input]={err:e.message,info:{id:c.id||c.input,title:c.title||c.input}}}
   }));
   const keep={};for(const id in data)if(data[id].info?.uploads)keep[id]={info:data[id].info,at:now};store.set('cache',keep);saveVids();
- }finally{busy=false;$('#refresh').textContent='↻';render()}
+ }finally{busy=false;$('#refresh').textContent='↻';render();if(pend){const m=pend;pend=null;loadAll(m)}}
 }
 const span=d=>{const v=d.vids?.filter(x=>x.live==='none')||[];if(!v.length)return'';const o=Math.min(...v.map(x=>x.pub));return`영상 ${v.length}개 · ${Math.max(1,Math.round((Date.now()-o)/864e5))}일치`};
 
@@ -373,7 +373,7 @@ $('#main').addEventListener('click',e=>{const t=e.target.closest('[data-t],[data
 $('#main').addEventListener('change',e=>{if(e.target.id==='sort'){S.sort=e.target.value;render()}});
 $('#refresh').onclick=()=>loadAll('full');
 function listCh(){$('#chList').innerHTML=S.chans.map((c,n)=>`<div><span>${esc(c.title||c.input)}</span><button type="button" class="btn ghost" data-rm="${n}">삭제</button></div>`).join('')||'<p class="small mute" style="margin:0">추가된 채널이 없습니다</p>'}
-function openSet(){$('#daysIn').value=String(S.days);$('#keyIn').value=S.key;$('#demoIn').checked=S.demo;listCh();$('#dlg').showModal()}
+function openSet(){$('#ver').textContent='버전 '+VER;$('#daysIn').value=String(S.days);$('#keyIn').value=S.key;$('#demoIn').checked=S.demo;listCh();$('#dlg').showModal()}
 $('#setBtn').onclick=openSet;
 $('#chList').onclick=e=>{const b=e.target.closest('[data-rm]');if(!b)return;S.chans.splice(+b.dataset.rm,1);store.set('chans',S.chans);listCh()};
 $('#addCh').onclick=async()=>{const v=$('#chIn').value.trim();if(!v)return;S.key=$('#keyIn').value.trim();store.set('key',S.key);
