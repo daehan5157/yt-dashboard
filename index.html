@@ -224,6 +224,8 @@ async function loadAll(force){
 }
 
 /* ---------- 분석 계산 ---------- */
+/* 예정 시각이 하루 넘게 지난 '예정' 라이브(방치된 기본 라이브 자리 등)는 예정 목록에서 제외 */
+const isUp=v=>v.live==='upcoming'&&!(v.start&&v.start<Date.now()-864e5);
 const kind=v=>v.live!=='none'?v.live:v.wasLive?'stream':v.dur<=180?'short':'video';
 const KN={video:'일반 영상',short:'쇼츠',stream:'라이브 다시보기'};
 function analyze(d){
@@ -234,7 +236,7 @@ function analyze(d){
  const per=v=>v.views/Math.max(1,(now-v.pub)/864e5);
  return{done,avg:views.reduce((a,b)=>a+b,0)/(views.length||1),med:median(views),eng:eng.reduce((a,b)=>a+b,0)/(eng.length||1),
   gap:median(gaps),last30:done.filter(v=>now-v.pub<30*864e5).length,lastUp:sorted[0]?.pub,
-  live:d.vids.filter(v=>v.live==='live'),up:d.vids.filter(v=>v.live==='upcoming').sort((a,b)=>a.start-b.start),
+  live:d.vids.filter(v=>v.live==='live'),up:d.vids.filter(isUp).sort((a,b)=>a.start-b.start),
   past:done.filter(v=>v.wasLive),per,top:[...done].sort((a,b)=>per(b)-per(a)).slice(0,5),sorted};
 }
 
@@ -268,7 +270,7 @@ function render(){
 }
 function overview(){
  const ds=Object.values(data),lives=[],ups=[];
- ds.forEach(d=>{if(!d.vids)return;d.vids.forEach(v=>{if(v.live==='live')lives.push([v,d]);if(v.live==='upcoming')ups.push([v,d])})});
+ ds.forEach(d=>{if(!d.vids)return;d.vids.forEach(v=>{if(v.live==='live')lives.push([v,d]);if(isUp(v))ups.push([v,d])})});
  ups.sort((a,b)=>a[0].start-b[0].start);
  const rows=ds.filter(d=>d.vids).map(d=>[d,analyze(d)]);
  return`<h1 style="margin-top:6px">${lives.length?`지금 <span style="color:var(--hot)">${lives.length}개 채널</span>이 방송 중`:'지금 방송 중인 채널이 없어요'}</h1>
