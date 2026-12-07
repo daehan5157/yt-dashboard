@@ -145,7 +145,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const store={get(k,d){try{const v=localStorage.getItem('cr_'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('cr_'+k,JSON.stringify(v))}catch{}}};
 const S={days:store.get('days',30),key:store.get('key',''),chans:store.get('chans',[]),demo:store.get('demo',true),tab:store.get('tab','all'),sub:store.get('sub','live'),vf:'all',sort:'new'};
 const data={};// id -> {info, vids, at}
-let busy=false,pend=null;const VER='2026-12-07b';
+let busy=false,pend=null;const VER='2026-12-07c';
 
 /* ---------- 포맷 ---------- */
 const fmt=n=>{n=+n||0;if(n>=1e8)return(n/1e8).toFixed(n>=1e9?0:1).replace(/\.0$/,'')+'억';if(n>=1e4)return(n/1e4).toFixed(n>=1e5?0:1).replace(/\.0$/,'')+'만';return n.toLocaleString('ko-KR')};
@@ -193,7 +193,10 @@ async function fetchVideos(info,days,maxPages){
   if(last<cut)break;
  }while(tok&&pg<maxPages);
  const sh=await fetchShortIds(info,out.length?Math.min(...out.map(v=>v.pub)):Date.now(),maxPages);
- out.forEach(v=>v.short=sh?sh.has(v.id):null);
+ // 쇼츠 목록을 받았고 비어있지 않으면 그 목록 기준(+60초 이하는 쇼츠), 아니면 3분 이하로 추정
+ const ok=sh.ids&&sh.ids.size>0;
+ out.forEach(v=>v.short=ok?(sh.ids.has(v.id)||v.dur<=60):null);
+ out.sm=ok?`쇼츠 목록 기준 (${out.filter(v=>v.short).length}개)`:`3분 이하로 추정 — ${sh.why}`;
  return out;
 }
 /* 채널의 '쇼츠' 목록(UUSH…)으로 쇼츠를 정확히 판별. 페이지당 1유닛. 실패하면 null → 길이로 추정 */
@@ -204,8 +207,8 @@ async function fetchShortIds(info,until,maxPages){
   const p=await yt('playlistItems',q);tok=p.nextPageToken||'';pg++;
   const it=p.items||[];it.forEach(i=>ids.add(i.contentDetails.videoId));
   if(!it.length||(Date.parse(it.at(-1).contentDetails.videoPublishedAt||'')||0)<until)break;
- }while(tok&&pg<maxPages);return ids}
- catch(e){return /not ?found|cannot be found/i.test(e.message)?ids:null}
+ }while(tok&&pg<maxPages);return{ids,why:ids.size?'':'쇼츠 목록이 비어 있음'}}
+ catch(e){return{ids:null,why:'쇼츠 목록 조회 실패: '+e.message}}
 }
 function norm(x){const L=x.liveStreamingDetails||null,sn=x.snippet,st=x.statistics||{};
   return{id:x.id,title:sn.title,thumb:(sn.thumbnails.medium||sn.thumbnails.default||{}).url,pub:Date.parse(sn.publishedAt),
@@ -234,21 +237,21 @@ function demoSet(){
    full : 설정한 기간 전체를 다시 받음 (처음 열 때, ↻ 버튼, 설정 변경)
    quick: 최신 50개만 받아 기존 목록에 합침 (5분 자동 갱신 — 할당량 절약) */
 const MAXP=20;// 채널당 최대 1,000개
-function saveVids(){const o={};for(const id in data)if(data[id].vids&&data[id].info?.uploads)o[id]={days:S.days,at:data[id].full,vids:data[id].vids};try{localStorage.setItem('cr_vids2',JSON.stringify(o))}catch{try{localStorage.removeItem('cr_vids2')}catch{}}}
+function saveVids(){const o={};for(const id in data)if(data[id].vids&&data[id].info?.uploads)o[id]={days:S.days,at:data[id].full,vids:data[id].vids,sm:data[id].sm};try{localStorage.setItem('cr_vids3',JSON.stringify(o))}catch{try{localStorage.removeItem('cr_vids3')}catch{}}}
 async function loadAll(mode){
  if(busy){if(pend!=='full')pend=mode;return}busy=true;$('#refresh').textContent='…';if(!Object.keys(data).length&&!S.demo&&S.key)$('#main').innerHTML='<p class="mute">채널 영상을 불러오는 중… (기간이 길면 몇 초 걸려요)</p>';
  try{
   if(S.demo||!S.key){for(const k in data)delete data[k];if(S.demo)demoSet().forEach(d=>data[d.info.id]=d);return}
-  const cache=store.get('cache',{}),vc=store.get('vids2',{}),now=Date.now();
+  const cache=store.get('cache',{}),vc=store.get('vids3',{}),now=Date.now();
   for(const k in data)if(!S.chans.some(c=>c.id===k))delete data[k];
   await Promise.all(S.chans.map(async c=>{
    try{
     let info=cache[c.id]?.info;
     if(!info||mode==='full'||now-(cache[c.id].at||0)>6*3600e3)info=await fetchChannel(c.id?{id:c.id}:parseInput(c.input));
-    let cur=data[info.id]?.vids?data[info.id]:(vc[info.id]&&vc[info.id].days===S.days&&now-vc[info.id].at<12*3600e3?{vids:vc[info.id].vids,full:vc[info.id].at}:null);
-    if(mode==='full'||!cur){const vids=await fetchVideos(info,S.days,MAXP);data[info.id]={info,vids,at:now,full:now};}
-    else{const fresh=await fetchVideos(info,0,1),m=new Map(cur.vids.map(v=>[v.id,v]));fresh.forEach(v=>m.set(v.id,v));
-     data[info.id]={info,vids:[...m.values()].sort((x,y)=>(y.live!=='none')-(x.live!=='none')||y.pub-x.pub),at:now,full:cur.full};}
+    let cur=data[info.id]?.vids?data[info.id]:(vc[info.id]&&vc[info.id].days===S.days&&now-vc[info.id].at<12*3600e3?{vids:vc[info.id].vids,full:vc[info.id].at,sm:vc[info.id].sm}:null);
+    if(mode==='full'||!cur){const vids=await fetchVideos(info,S.days,MAXP);data[info.id]={info,vids,at:now,full:now,sm:vids.sm};}
+    else{const fresh=await fetchVideos(info,0,1),m=new Map(cur.vids.map(v=>[v.id,v]));fresh.forEach(v=>{const o=m.get(v.id);if(v.short==null&&o)v.short=o.short;m.set(v.id,v)});
+     data[info.id]={info,vids:[...m.values()].sort((x,y)=>(y.live!=='none')-(x.live!=='none')||y.pub-x.pub),at:now,full:cur.full,sm:fresh.sm||cur.sm};}
    }catch(e){data[c.id||c.input]={err:e.message,info:{id:c.id||c.input,title:c.title||c.input}}}
   }));
   const keep={};for(const id in data)if(data[id].info?.uploads)keep[id]={info:data[id].info,at:now};store.set('cache',keep);saveVids();
@@ -328,7 +331,7 @@ function channel(d){
   let L=A.done.filter(v=>S.vf==='all'||kind(v)===S.vf);
   L=[...L].sort(S.sort==='views'?(a,b)=>b.views-a.views:S.sort==='eng'?(a,b)=>(b.likes+b.comments)/(b.views||1)-(a.likes+a.comments)/(a.views||1):S.sort==='per'?(a,b)=>A.per(b)-A.per(a):(a,b)=>b.pub-a.pub);
   body=`<div class="tools">${[['all','전체'],['video','일반'],['short','쇼츠'],['stream','라이브 다시보기']].map(([k,n])=>`<button class="pill" data-vf="${k}" aria-pressed="${S.vf===k}">${n}</button>`).join('')}
-  <select class="pill" id="sort" aria-label="정렬">${[['new','최신순'],['views','조회수순'],['per','일평균 조회순'],['eng','참여율순']].map(([k,n])=>`<option value="${k}" ${S.sort===k?'selected':''}>${n}</option>`).join('')}</select></div>
+  <span class="small mute" style="align-self:center;flex-basis:100%">쇼츠 판별: ${esc(d.sm||'3분 이하로 추정')}</span><select class="pill" id="sort" aria-label="정렬">${[['new','최신순'],['views','조회수순'],['per','일평균 조회순'],['eng','참여율순']].map(([k,n])=>`<option value="${k}" ${S.sort===k?'selected':''}>${n}</option>`).join('')}</select></div>
   ${L.length?`<div class="grid">${L.map(v=>vcard(v,d)).join('')}</div>`:`<div class="empty">해당하는 영상이 없어요</div>`}`;
  }else{
   const mix={video:0,short:0,stream:0},mv={video:[],short:[],stream:[]};A.done.forEach(v=>{const k=kind(v);mix[k]++;mv[k].push(v.views)});
@@ -344,7 +347,7 @@ function channel(d){
   <div class="fig" id="fig"><svg id="svg" role="img" aria-label="영상별 조회수 막대 차트"></svg></div>
   <div class="two" style="margin-top:12px">
    <div class="box"><h3>떡상 영상 TOP 5 <span class="small mute">일평균 조회 기준</span></h3>${A.top.map((v,n)=>`<a class="hbar" style="color:inherit;text-decoration:none" href="${vurl(v)}" target="_blank" rel="noopener"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${n+1}. ${esc(v.title)}</span><b>${fmt(Math.round(A.per(v)))}/일</b><i><s style="width:${(A.per(v)/A.per(A.top[0])*100).toFixed(1)}%"></s></i></a>`).join('')}</div>
-   <div class="box"><h3>콘텐츠 형식별 성과</h3>${Object.keys(mix).map(k=>`<div class="hbar"><span>${KN[k]} · ${mix[k]}개</span><b>중앙 ${fmt(Math.round(median(mv[k])))}</b><i><s style="width:${(mix[k]/(A.done.length||1)*100).toFixed(1)}%"></s></i></div>`).join('')}<p class="small mute" style="margin:0">막대 = 업로드 비중 · 쇼츠는 채널의 쇼츠 목록 기준${A.done.some(v=>v.short==null)?' (일부는 3분 이하로 추정)':''}</p></div>
+   <div class="box"><h3>콘텐츠 형식별 성과</h3>${Object.keys(mix).map(k=>`<div class="hbar"><span>${KN[k]} · ${mix[k]}개</span><b>중앙 ${fmt(Math.round(median(mv[k])))}</b><i><s style="width:${(mix[k]/(A.done.length||1)*100).toFixed(1)}%"></s></i></div>`).join('')}<p class="small mute" style="margin:0">막대 = 업로드 비중 · 쇼츠 판별: ${esc(d.sm||'3분 이하로 추정')}</p></div>
    <div class="box"><h3>업로드 시간대 <span class="small mute">(이 기기 시간 기준)</span></h3><div class="hm"><span></span>${[0,3,6,9,12,15,18,21].map(h=>`<span style="text-align:center">${h}</span>`).join('')}
     ${hm.map((r,di)=>`<span>${days[di]}</span>`+r.map(c=>`<div style="background:${c?`color-mix(in srgb,var(--hot) ${Math.round(15+c/hmax*85)}%,transparent)`:'var(--line)'};color:${c/hmax>.5?'#fff':'inherit'}">${c||''}</div>`).join('')).join('')}</div></div>
   </div>`;
