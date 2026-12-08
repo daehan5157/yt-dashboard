@@ -92,6 +92,9 @@ table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left;white-space:normal}
 .scroll{overflow-x:auto}
+.daily tbody tr:hover{background:var(--bg)}
+.daily td:first-child{white-space:nowrap}.sb{display:flex;height:6px;margin-top:4px;border-radius:3px;overflow:hidden;min-width:90px}
+.sb s{display:block}.sb .video{background:var(--bar)}.sb .short{background:var(--hot)}.sb .stream{background:#f0a500}
 dialog{border:0;border-radius:18px;padding:0;width:min(520px,94vw);background:var(--panel);color:var(--ink)}
 dialog::backdrop{background:#0009}
 .dlg{padding:20px;display:grid;gap:12px}
@@ -145,7 +148,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const store={get(k,d){try{const v=localStorage.getItem('cr_'+k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('cr_'+k,JSON.stringify(v))}catch{}}};
 const S={days:store.get('days',30),key:store.get('key',''),chans:store.get('chans',[]),demo:store.get('demo',true),tab:store.get('tab','all'),sub:store.get('sub','live'),vf:'all',sort:'new'};
 const data={};// id -> {info, vids, at}
-let busy=false,pend=null;const VER='2026-12-07d';
+let busy=false,pend=null;const VER='2026-12-08a';
 
 /* ---------- 포맷 ---------- */
 const fmt=n=>{n=+n||0;if(n>=1e8)return(n/1e8).toFixed(n>=1e9?0:1).replace(/\.0$/,'')+'억';if(n>=1e4)return(n/1e4).toFixed(n>=1e5?0:1).replace(/\.0$/,'')+'만';return n.toLocaleString('ko-KR')};
@@ -276,6 +279,16 @@ const span=d=>{const v=d.vids?.filter(x=>x.live==='none')||[];if(!v.length)retur
 /* ---------- 분석 계산 ---------- */
 /* 예정 시각이 하루 넘게 지난 '예정' 라이브(방치된 기본 라이브 자리 등)는 예정 목록에서 제외 */
 const isUp=v=>v.live==='upcoming'&&!(v.start&&v.start<Date.now()-864e5);
+/* 일별 업로드 집계 (이 기기 시간 기준) */
+const dkey=t=>{const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const dlabel=k=>{const[y,m,d]=k.split('-').map(Number),t=new Date(y,m-1,d),tk=dkey(Date.now()),yk=dkey(Date.now()-864e5);return`${m}.${d} (${'일월화수목금토'[t.getDay()]})`+(k===tk?' 오늘':k===yk?' 어제':'')};
+function daily(done){
+ const m=new Map();if(!done.length)return[];
+ const first=new Date(Math.min(...done.map(v=>v.pub)));first.setHours(12,0,0,0);
+ for(let t=new Date();t>=first||dkey(t)===dkey(first);t.setDate(t.getDate()-1)){m.set(dkey(t),{k:dkey(t),all:0,video:0,short:0,stream:0,views:0});if(dkey(t)===dkey(first))break}
+ done.forEach(v=>{const o=m.get(dkey(v.pub));if(!o)return;o.all++;o[kind(v)]++;o.views+=v.views});
+ return[...m.values()];// 최신 날짜부터
+}
 const kind=v=>v.live!=='none'?v.live:v.wasLive?'stream':(v.short??(v.dur<=180))?'short':'video';
 const KN={video:'일반 영상',short:'쇼츠',stream:'라이브 다시보기'};
 function analyze(d){
@@ -329,7 +342,7 @@ function overview(){
  ${ups.length?`<h2>예정된 라이브</h2><div class="box">${ups.slice(0,8).map(([v,d])=>`<a class="row" style="color:inherit;text-decoration:none;padding:8px 0;border-bottom:1px solid var(--line)" href="${vurl(v)}" target="_blank" rel="noopener">${avatar(d.info)}<span style="flex:1"><b>${esc(v.title)}</b><br><span class="small mute">${esc(d.info.title)} · ${esc(when(v.start))}</span></span><b style="white-space:nowrap">${esc(until(v.start))}</b></a>`).join('')}</div>`:''}
  <h2>채널 비교</h2>
  <div class="grid">${rows.map(([d,A])=>`<button class="ovc" data-t="${esc(d.info.id)}"><div class="row">${avatar(d.info)}<b style="flex:1">${esc(d.info.title)}</b>${A.live.length?'<span class="tag" style="position:static">LIVE</span>':''}</div>
-  <div class="stats"><span>구독자 <b>${d.info.hidden?'비공개':fmt(d.info.subs)}</b></span><span>평균 조회 <b>${fmt(Math.round(A.avg))}</b></span><span>중앙값 <b>${fmt(Math.round(A.med))}</b></span><span>참여율 <b>${pct(A.eng)}</b></span><span>30일 업로드 <b>${A.last30}개</b></span><span>최근 업로드 <b>${A.lastUp?esc(ago(A.lastUp)):'-'}</b></span></div></button>`).join('')}</div>
+  <div class="stats"><span>구독자 <b>${d.info.hidden?'비공개':fmt(d.info.subs)}</b></span><span>평균 조회 <b>${fmt(Math.round(A.avg))}</b></span><span>중앙값 <b>${fmt(Math.round(A.med))}</b></span><span>참여율 <b>${pct(A.eng)}</b></span><span>오늘 <b>${A.done.filter(v=>dkey(v.pub)===dkey(Date.now())).length}편</b></span><span>어제 <b>${A.done.filter(v=>dkey(v.pub)===dkey(Date.now()-864e5)).length}편</b></span><span>30일 업로드 <b>${A.last30}개</b></span><span>최근 업로드 <b>${A.lastUp?esc(ago(A.lastUp)):'-'}</b></span></div></button>`).join('')}</div>
  ${ds.filter(d=>d.err).map(d=>`<p class="banner">⚠ ${esc(d.info.title)}: ${esc(d.err)}</p>`).join('')}`;
 }
 function channel(d){
@@ -344,22 +357,28 @@ function channel(d){
  }else if(S.sub==='videos'){
   if(S.vf==='topshort'&&!d.allShorts){try{d.allShorts=JSON.parse(localStorage.getItem('cr_as_'+d.info.id)||'null')||undefined}catch{}}
   const AS=S.vf==='topshort'?d.allShorts:null;
-  let L=S.vf==='topshort'?(AS?AS.top:[]):A.done.filter(v=>S.vf==='all'||kind(v)===S.vf);
+  let L=S.vf==='topshort'?(AS?AS.top:[]):A.done.filter(v=>(S.vf==='all'||kind(v)===S.vf)&&(!S.dayf||dkey(v.pub)===S.dayf));
   L=[...L].sort(S.sort==='views'?(a,b)=>b.views-a.views:S.sort==='eng'?(a,b)=>(b.likes+b.comments)/(b.views||1)-(a.likes+a.comments)/(a.views||1):S.sort==='per'?(a,b)=>A.per(b)-A.per(a):(a,b)=>b.pub-a.pub);
   body=`<div class="tools">${[['all','전체'],['video','일반'],['short','쇼츠'],['stream','라이브 다시보기'],['topshort','쇼츠 전체기간 인기']].map(([k,n])=>`<button class="pill" data-vf="${k}" aria-pressed="${S.vf===k}">${n}</button>`).join('')}
   <span class="small mute" style="align-self:center;flex-basis:100%">쇼츠 판별: ${esc(d.sm||'3분 이하로 추정')}</span><select class="pill" id="sort" aria-label="정렬">${[['new','최신순'],['views','조회수순'],['per','일평균 조회순'],['eng','참여율순']].map(([k,n])=>`<option value="${k}" ${S.sort===k?'selected':''}>${n}</option>`).join('')}</select></div>
+  ${S.dayf&&S.vf!=='topshort'?`<div class="banner row" style="justify-content:space-between"><span><b>${esc(dlabel(S.dayf))}</b> 업로드 ${L.length}편만 보는 중</span><button class="pill" data-act="clearday">날짜 해제</button></div>`:''}
   ${S.vf==='topshort'?`<div class="banner" id="allsh">${AS?`채널 전체 쇼츠 ${fmt(AS.n)}개${AS.more?'(최신 2,000개까지)':''} 중 조회수 TOP 100 · ${esc(ago(AS.at))} 불러옴 <button class="pill" data-act="allshorts">다시 불러오기</button>`:`분석 기간과 상관없이 채널의 <b>모든 쇼츠</b>를 조회수순으로 봅니다. YouTube 쇼츠 탭의 '인기순'과 같은 기준이에요. 쇼츠가 많은 채널은 할당량을 최대 약 80유닛 써요. <button class="btn" data-act="allshorts">불러오기</button>`}</div>`:''}
   ${L.length?`<div class="grid">${L.map(v=>vcard(v,d)).join('')}</div>`:S.vf==='topshort'?'':`<div class="empty">해당하는 영상이 없어요</div>`}`;
  }else{
   const mix={video:0,short:0,stream:0},mv={video:[],short:[],stream:[]};A.done.forEach(v=>{const k=kind(v);mix[k]++;mv[k].push(v.views)});
   const hm=Array.from({length:7},()=>Array(8).fill(0));A.done.forEach(v=>{const t=new Date(v.pub);hm[t.getDay()][Math.floor(t.getHours()/3)]++});
-  const hmax=Math.max(1,...hm.flat()),days=['일','월','화','수','목','금','토'];
+  const hmax=Math.max(1,...hm.flat()),days=['일','월','화','수','목','금','토'],DY=daily(A.done),DMAX=Math.max(1,...DY.map(x=>x.all));
   body=`<div class="kpis">
    <div class="kpi"><span>평균 조회수</span><b class="num">${fmt(Math.round(A.avg))}</b></div>
    <div class="kpi"><span>조회수 중앙값</span><b class="num">${fmt(Math.round(A.med))}</b></div>
    <div class="kpi"><span>평균 참여율</span><b class="num">${pct(A.eng)}</b><span>(좋아요+댓글)/조회</span></div>
    <div class="kpi"><span>업로드 간격</span><b class="num">${A.gap?A.gap.toFixed(1)+'일':'-'}</b><span>중앙값</span></div>
-   <div class="kpi"><span>최근 30일 업로드</span><b class="num">${A.last30}개</b></div></div>
+   <div class="kpi"><span>최근 30일 업로드</span><b class="num">${A.last30}개</b></div>
+   <div class="kpi"><span>하루 평균 업로드</span><b class="num">${DY.length?(A.done.length/DY.length).toFixed(1):0}편</b><span>최다 ${DY.length?Math.max(...DY.map(x=>x.all)):0}편</span></div></div>
+  <h2>일별 업로드 편수 <span class="small mute">(날짜를 누르면 그날 영상 목록 · 막대: <span style="color:var(--bar)">■</span> 일반 <span style="color:var(--hot)">■</span> 쇼츠 <span style="color:#f0a500">■</span> 라이브)</span></h2>
+  <div class="box scroll" style="padding:4px 10px"><table class="daily"><thead><tr><th>날짜</th><th>전체</th><th>일반</th><th>쇼츠</th><th>라이브</th><th>조회 합계</th></tr></thead><tbody>
+   ${DY.map((x,n)=>`<tr data-day="${x.k}" style="cursor:pointer${n>=14?';display:none':''}" class="${n>=14?'more':''}"><td><b>${esc(dlabel(x.k))}</b><div class="sb">${['video','short','stream'].map(k=>`<s class="${k}" style="width:${(x[k]/DMAX*100).toFixed(1)}%"></s>`).join('')}</div></td><td><b>${x.all}</b></td><td>${x.video||'·'}</td><td>${x.short||'·'}</td><td>${x.stream||'·'}</td><td>${x.all?fmt(x.views):'·'}</td></tr>`).join('')}
+  </tbody></table>${DY.length>14?`<button class="pill" data-act="moredays" style="margin:8px 0">전체 ${DY.length}일 보기</button>`:''}</div>
   <h2>${A.done.length>60?'날짜별 업로드 영상 조회수 합계':'영상별 조회수'} <span class="small mute">(오래된 → 최신, 점선 = 중앙값, 분홍 = 중앙값 2배 이상)</span></h2>
   <div class="fig" id="fig"><svg id="svg" role="img" aria-label="영상별 조회수 막대 차트"></svg></div>
   <div class="two" style="margin-top:12px">
@@ -387,8 +406,11 @@ function chart(d){
 }
 
 /* ---------- 이벤트 ---------- */
-$('#chips').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;S.tab=b.dataset.t;store.set('tab',S.tab);render();scrollTo(0,0)});
-$('#main').addEventListener('click',async e=>{const a=e.target.closest('[data-act=allshorts]');
+$('#chips').addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(!b)return;S.dayf=null;S.tab=b.dataset.t;store.set('tab',S.tab);render();scrollTo(0,0)});
+$('#main').addEventListener('click',async e=>{
+ const dr=e.target.closest('[data-day]');if(dr){S.dayf=dr.dataset.day;S.sub='videos';store.set('sub',S.sub);if(S.vf==='topshort')S.vf='all';S.sort='new';render();scrollTo(0,0);return}
+ const ac=e.target.closest('[data-act=clearday],[data-act=moredays]');if(ac){if(ac.dataset.act==='clearday'){S.dayf=null;render()}else{document.querySelectorAll('tr.more').forEach(r=>r.style.display='');ac.remove()}return}
+ const a=e.target.closest('[data-act=allshorts]');
  if(a){const d=data[S.tab];if(S.demo){toast('샘플 데이터에서는 쓸 수 없어요');return}a.disabled=true;a.textContent='불러오는 중…';
   try{await fetchAllShorts(d)}catch(err){toast('쇼츠 불러오기 실패: '+err.message)}render();return}
  const t=e.target.closest('[data-t],[data-sub],[data-vf]');if(!t)return;
